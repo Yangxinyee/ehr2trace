@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ehr2trace"
-version = "0.7.0"
+version = "0.7.1"
 description = "Deterministic local EHR (txt/xlsx) -> OMOP CDM 5.4 + MEDS converter with row-level lineage"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -19,11 +19,14 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 dependencies = [
-    "polars>=1.0",
-    "pyarrow>=17",
-    "duckdb>=1.0",
+    # Upper bounds stop at the next major release, which CI has not run against. The
+    # suite fails on DuckDB 1.0 and polars 1.0, so their lower bounds are the versions in
+    # requirements.lock, on which it passes.
+    "polars>=1.43.2,<3",
+    "pyarrow>=17,<27",
+    "duckdb>=1.5.5,<3",
     "openpyxl>=3.1",
-    "pydantic>=2.6",
+    "pydantic>=2.6,<3",
     "typer>=0.12",
     "httpx>=0.27",
     "pyyaml>=6",

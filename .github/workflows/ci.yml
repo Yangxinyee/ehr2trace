@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The dependencies carry lower and upper bounds, not pins, so a new release of one of
+  # them can break an installed copy without any commit here. The weekly run installs
+  # the latest releases within the bounds and catches that.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
 
 jobs:
   test:
@@ -49,6 +55,26 @@ jobs:
       # of the paper, so both are checked rather than intended.
       - name: Determinism and false alarms
         run: pytest tests/integration/test_reproducibility.py -q
+
+  # The test job above installs the latest releases. This one installs the exact
+  # environment in requirements.lock, the one the README tells a user to start from.
+  test-lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock -e ".[dev]"
+          python -c "import duckdb, polars, pyarrow; print('duckdb', duckdb.__version__, 'polars', polars.__version__, 'pyarrow', pyarrow.__version__)"
+
+      - name: Test
+        run: pytest tests/ -q -m "not realdata"
 
   # A fabricated fixture proves the code runs; it does not prove the MIMIC dataset
   # contract still matches MIMIC. The demonstration subset is 100 patients under an
