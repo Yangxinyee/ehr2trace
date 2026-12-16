@@ -2142,7 +2142,7 @@ _UCUM_BASES = frozenset({
     "kat", "%", "bar",
 })
 _UCUM_PREFIXES = ("da", "y", "z", "a", "f", "p", "n", "u", "m", "c", "d", "h", "k", "g", "t")
-_UCUM_ALIASES = {"eq": "mol", "iu": "u", "[iu]": "u", "hr": "h", "hrs": "h", "hour": "h", "hours": "h", "sec": "s", "day": "d", "days": "d"}
+_UCUM_ALIASES = {"eq": "mol", "iu": "u", "[iu]": "u", "[u]": "u", "hr": "h", "hrs": "h", "hour": "h", "hours": "h", "sec": "s", "day": "d", "days": "d"}
 
 
 def unit_family(unit: str, units=None) -> str:
@@ -3782,9 +3782,12 @@ def _unit_homogeneous_per_code(l: Layers) -> CheckResult:
 
     Reads rows per (code, unit) over the measured events -- the normalized unit where the
     build has one, else the source spelling -- with the unit and conversion tables
-    through ``ehr2trace.reference``. Reports every code whose units fall in more than one
-    family; fails when a code's second family exceeds MIN_SECOND_UNIT_FAMILY_SHARE of its
-    rows. Skips when no measured event carries a unit.
+    through ``ehr2trace.reference``. A spelling the unit table declares is not a unit
+    (`N/A`, a logged copy number) has no family: those rows lack a unit rather than mix
+    one in. Reports every code whose units fall in more than one family; fails when a
+    code's second family exceeds MIN_SECOND_UNIT_FAMILY_SHARE of its rows, unless the
+    dataset declares the mix (``validation.unit_mix_expected``) and the share stays
+    within the declared bound. Skips when no measured event carries a unit.
     """
     if l.events_path is None:
         return _skip("canonical layer not built")
@@ -3803,8 +3806,14 @@ def _unit_homogeneous_per_code(l: Layers) -> CheckResult:
     if not rows:
         return _skip("no measured event carries a unit")
     per_code: dict[tuple[str, str], dict[str, int]] = {}
+    not_units = tables.units.not_units
     for system, code, spelling, n in rows:
-        per_code.setdefault((str(system), str(code)), {})[str(spelling)] = int(n)
+        counts = per_code.setdefault((str(system), str(code)), {})
+        if tables.units.key(spelling) in not_units:
+            continue
+        counts[str(spelling)] = int(n)
+    per_code = {key: counts for key, counts in per_code.items() if counts}
+    declared = l.cfg.validation.unit_mix_expected
     mixed: list[dict[str, Any]] = []
     for (system, code), spellings in per_code.items():
         families = unit_families(spellings, tables.units, conversions)
@@ -3813,23 +3822,34 @@ def _unit_homogeneous_per_code(l: Layers) -> CheckResult:
         total = sum(families.values())
         ordered = sorted(families.items(), key=lambda kv: -kv[1])
         second_share = ordered[1][1] / total if total else 0.0
+        expected = declared.get(code)
+        bound = expected.max_share if expected is not None else MIN_SECOND_UNIT_FAMILY_SHARE
         mixed.append({
             "code_system": system, "source_code": code, "rows": total,
             "families": {reportable_spelling(f): n for f, n in ordered[:6]},
             "second_family_share": round(second_share, 4),
-            "fails": second_share > MIN_SECOND_UNIT_FAMILY_SHARE,
+            "declared_max_share": expected.max_share if expected is not None else None,
+            "fails": second_share > bound,
         })
     mixed.sort(key=lambda m: (-m["fails"], -m["second_family_share"], -m["rows"], m["code_system"], m["source_code"]))
     failing = [m for m in mixed if m["fails"]]
+    within = [m for m in mixed if not m["fails"] and m["declared_max_share"] is not None
+              and m["second_family_share"] > MIN_SECOND_UNIT_FAMILY_SHARE]
+    declared_note = (
+        f"; {len(within)} declared mix(es) within their bound: "
+        + "; ".join(f"{m['source_code']} {m['second_family_share']:.1%} <= {m['declared_max_share']:.0%}" for m in within[:5])
+        if within else ""
+    )
     return CheckResult(
         "",
         not failing,
         f"{len(per_code):,} measured codes carry a unit; {len(mixed)} mix unit families and none beyond "
-        f"{MIN_SECOND_UNIT_FAMILY_SHARE:.0%} of its rows"
+        f"{MIN_SECOND_UNIT_FAMILY_SHARE:.0%} of its rows unless declared" + declared_note
         if not failing
         else f"{len(failing)} code(s) mix units no conversion links: "
         + "; ".join(f"{m['source_code']} {list(m['families'])[:2]} ({m['second_family_share']:.1%})" for m in failing[:5]),
         {"codes_with_units": len(per_code), "mixed": mixed[:20], "failing": len(failing),
+         "declared_within_bound": len(within), "declared": sorted(declared),
          "unit_table": bool(tables.units.by_spelling), "conversions": len(conversions)},
     )
 

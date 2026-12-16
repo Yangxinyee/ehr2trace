@@ -270,6 +270,22 @@ class ExpectedRepeatSpec(BaseModel):
     reason: str
 
 
+class ExpectedUnitMixSpec(BaseModel):
+    """A laboratory code known to mix units that no exact conversion links, and why.
+
+    UNIT_HOMOGENEOUS_PER_CODE fails a code whose rows fall in two unit families. Where
+    that is how the source reports the analyte -- a ratio written as `mg/mg` and as a bare
+    ratio, an index reported in a unit UCUM does not convert -- the code is declared here
+    with the largest share of its rows the second family may hold; the check reports the
+    measured share and fails only above it.
+    """
+
+    model_config = Strict
+
+    max_share: float = Field(gt=0.0, le=1.0)
+    reason: str
+
+
 class OutOfScopeSpec(BaseModel):
     """A delivered table this conversion deliberately does not read, and why.
 
@@ -734,6 +750,8 @@ class ValidationSpec(BaseModel):
     #: share of events with an encounter id that must resolve to a visit of the same
     #: subject, where the source declares no rate of its own
     encounter_link_rate_min: float = Field(default=0.95, ge=0.0, le=1.0)
+    #: source code -> a unit mix this dataset is known to carry, and why
+    unit_mix_expected: dict[str, ExpectedUnitMixSpec] = Field(default_factory=dict)
     #: why any of the above departs from its default
     note: str | None = None
 
