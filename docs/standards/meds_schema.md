@@ -52,5 +52,9 @@ so that authority can be grepped without importing anything.
 - split names: `train`, `tuning`, `held_out`
 
 This project adds extension columns beyond the required five; see `MEDS_SCHEMA` in
-`src/ehr2trace/meds.py`. `available_time` is the one that matters: an as-of view filters
-on it, not on `time`.
+`src/ehr2trace/meds.py`. Since 0.8.0 `time` is when the information became available,
+the convention MIMIC-IV-MEDS and MEDS-DEV task extraction read it by, and the extension
+column `occurrence_time` is when the event happened; an as-of view filters on `time`.
+`available_time` repeats `time` for one release and is deprecated. A layer written with
+`meds.time_clock: occurrence` keeps the earlier layout, with the occurrence in `time`
+and the availability in `available_time`, which is then the column to filter on.

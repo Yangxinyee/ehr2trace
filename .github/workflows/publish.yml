@@ -12,8 +12,30 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
+
+      # A release is cut from a commit, and that commit's tests have to have passed:
+      # 0.7.0 was published from a commit whose MIMIC demo job had failed. The tests
+      # workflow runs on every push to main, so the commit a release names has a run; a
+      # release from anything that has not passed it refuses to build. A manual run
+      # checks the commit it was started on, which is how this step is rehearsed.
+      - name: Tests passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          conclusion=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=completed&per_page=1" \
+            --jq '.workflow_runs[0].conclusion // "none"')
+          echo "tests workflow on $SHA: $conclusion"
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::the tests workflow has not passed on $SHA (latest completed push run: $conclusion)"
+            exit 1
+          fi
 
       - uses: actions/setup-python@v5
         with:

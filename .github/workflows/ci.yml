@@ -78,7 +78,9 @@ jobs:
 
   # A fabricated fixture proves the code runs; it does not prove the MIMIC dataset
   # contract still matches MIMIC. The demonstration subset is 100 patients under an
-  # open licence with no credential, so the real thing can be converted here.
+  # open licence with no credential, so the real thing can be converted here. It is
+  # converted the way a user who ran `pip install ehr2trace` converts it: from the built
+  # wheel, in a directory with no checkout in it.
   mimic-demo:
     runs-on: ubuntu-latest
     steps:
@@ -87,50 +89,39 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install
+      - name: Build and install the wheel
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m pip install --upgrade pip build
+          python -m build --wheel --outdir "$RUNNER_TEMP/dist"
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install "$RUNNER_TEMP"/dist/*.whl
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       - name: Fetch MIMIC-IV demo
         run: |
-          wget -q -r -N -c -np -nH --cut-dirs=1 -P data \
+          wget -q -r -N -c -np -nH --cut-dirs=1 -P "$RUNNER_TEMP/data" \
             https://physionet.org/files/mimic-iv-demo/2.2/
-          test -f data/mimic-iv-demo/2.2/hosp/emar.csv.gz
+          test -f "$RUNNER_TEMP/data/mimic-iv-demo/2.2/hosp/emar.csv.gz"
 
-      - name: Convert and validate
+      # Every check passes on the demonstration subset: the unit mixes MIMIC-IV reports
+      # are declared in mimiciv.yaml, so a failure here is a regression.
+      - name: Convert and validate outside the checkout
+        working-directory: ${{ runner.temp }}
         env:
-          MIMICIV_DATA_ROOT: ${{ github.workspace }}/prepared
-          EHR_WORK_ROOT: ${{ github.workspace }}/work
+          MIMICIV_DATA_ROOT: ${{ runner.temp }}/prepared
+          EHR_WORK_ROOT: ${{ runner.temp }}/work
           OFFLINE_MODE: "1"
         run: |
-          python tools/prepare_mimiciv.py \
-            --mimic-root data/mimic-iv-demo/2.2 \
-            --out "$MIMICIV_DATA_ROOT/mimiciv"
+          ehr2trace prepare mimiciv --mimic-root data/mimic-iv-demo/2.2 --out "$MIMICIV_DATA_ROOT/mimiciv"
           for step in inspect ingest identity canonical omop meds; do
-            ehr2trace "$step" -d datasets/mimiciv.yaml
+            ehr2trace "$step" -d mimiciv
           done
-          ehr2trace validate --all -d datasets/mimiciv.yaml || true
-          ehr2trace validate --all --json -d datasets/mimiciv.yaml > validation.json || true
-
-      # MIMIC-IV mixes unit spellings within a few lab codes, and the converter reports
-      # that rather than tuning it away (README, "Try it on open data"), so that one
-      # failure is expected here. Any other failing check fails the job, as does the
-      # expected one going missing from the run.
-      - name: Only the expected checks fail
-        run: |
+          ehr2trace validate --all -d mimiciv
+          ehr2trace validate --all --json -d mimiciv > validation.json
           python - <<'PY'
           import json, sys
-          expected = {"UNIT_HOMOGENEOUS_PER_CODE"}
           results = json.load(open("validation.json"))
-          ids = {r["check_id"] for r in results}
-          failed = {r["check_id"] for r in results if not r["passed"]}
-          print(f"{len(results)} checks, failed: {sorted(failed) or 'none'}")
-          unexpected = failed - expected
-          if unexpected:
-              sys.exit(f"unexpected failures: {sorted(unexpected)}")
-          if not expected <= ids:
-              sys.exit(f"expected checks did not run: {sorted(expected - ids)}")
-          for check in sorted(expected - failed):
-              print(f"::notice::{check} now passes on MIMIC-IV; remove it from the expected failures")
+          failed = sorted(r["check_id"] for r in results if not r["passed"])
+          print(f"{len(results)} checks, failed: {failed or 'none'}")
+          sys.exit(f"failing checks: {failed}" if failed else 0)
           PY

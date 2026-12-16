@@ -44,7 +44,8 @@ Four rules hold everywhere, each enforced by a test rather than promised:
    concept id, and never writes to a target layer. It may propose; a person confirms.
 2. Every canonical, OMOP and MEDS record traces to a `source_row_id`.
 3. Anything uncertain goes to `quarantine/` or the review queue. Nothing is guessed.
-4. Same input, configuration and mapping version give the same output hash.
+4. Same input, configuration and mapping version give the same output hash, in the
+   same environment (see [Reproducibility](#reproducibility)).
 
 ## Install
 
@@ -53,9 +54,9 @@ pip install ehr2trace
 ```
 
 This installs the converter and the `ehr2trace` command. The package carries the OMOP DDL,
-the reference unit tables, the model prompts and the dataset configurations, so it runs
-outside a checkout. To run the MIMIC-IV demo below, change the code or reproduce the
-paper, install from source:
+the reference unit tables, the model prompts, the dataset configurations and the MIMIC-IV
+preparation, so it runs outside a checkout, the MIMIC-IV demo below included. To change
+the code or reproduce the paper, install from source:
 
 ```bash
 python3 -m venv .venv
@@ -71,25 +72,78 @@ CPU cores and memory in proportion to the export (MIMIC-IV converts on 48 cores 
 ## Try it on open data
 
 The MIMIC-IV demonstration subset (100 patients) is openly licensed and needs no
-credential. `datasets/mimiciv.yaml` runs against it unchanged; the emergency-department
-and note sources it declares simply report as not present.
+credential. The shipped `mimiciv` configuration runs against it unchanged; the
+emergency-department and note sources it declares simply report as not present. With
+the package installed, in any directory:
 
 ```bash
 wget -r -N -c -np -nH --cut-dirs=1 -P data https://physionet.org/files/mimic-iv-demo/2.2/
-python3 tools/prepare_mimiciv.py --mimic-root data/mimic-iv-demo/2.2 --out prepared/mimiciv
+ehr2trace prepare mimiciv --mimic-root data/mimic-iv-demo/2.2 --out prepared/mimiciv
 export MIMICIV_DATA_ROOT=$PWD/prepared EHR_WORK_ROOT=$PWD/work OFFLINE_MODE=1
 for step in inspect ingest identity canonical omop meds validate; do
-  .venv/bin/ehr2trace $step -d datasets/mimiciv.yaml
+  ehr2trace $step -d mimiciv
 done
 ```
 
+In a source checkout, `python3 tools/prepare_mimiciv.py` takes the same arguments and
+`-d datasets/mimiciv.yaml` names the same configuration.
+
 This takes a few minutes. `validate` prints one line per check and a summary; a check
 with nothing to examine is reported as skipped, not passed. Without a vocabulary every
-concept id is 0 and every term is queued for review, which the report says. One check
-fails on MIMIC-IV by design, with or without a vocabulary installed (below): a few
-laboratory codes mix unit spellings, and the finding is reported rather than tuned away.
-The same conversion runs in CI on every push, and weekly against the latest releases of
-the dependencies.
+concept id is 0 and every term is queued for review, which the report says. Every check
+passes or is skipped. A few laboratory codes mix units that no conversion links, such as
+MCHC in g/dL and in percent; they are declared in the configuration with the reason and
+the largest share allowed, and the check reports the measured share. The same
+conversion runs in CI, from the built wheel, on every push and weekly against the latest
+releases of the dependencies.
+
+## Time in the MEDS output
+
+| Column | Meaning |
+|---|---|
+| `time` | when the information became available: a result when it was reported, a diagnosis code at discharge |
+| `occurrence_time` | when the event happened: a specimen when it was drawn |
+| `available_time` | deprecated: the same value as `time`, kept for one release for readers of 0.7 |
+
+`time` follows the convention of MIMIC-IV-MEDS and of MEDS-DEV task extraction, so a
+standard tool that cuts a patient's history at a prediction time sees only what had been
+reported by then. `meds.time_clock: occurrence` in a dataset configuration writes the
+occurrence into `time` instead, as releases before 0.8.0 did, and keeps the availability
+in `available_time`; `metadata/dataset.json` records which clock a layer was written
+with.
+
+Every time is UTC with no zone attached: the conversion turns each source time into UTC
+with the zone the configuration declares (`America/New_York` for MIMIC-IV, whose own
+MEDS conversion keeps local time). `ehr2trace.meds.as_of_view(layout, prediction_time)`
+returns the rows available at a prediction time under either clock; a prediction time
+with a zone is converted to UTC, and one without a zone is taken to be UTC.
+
+Where a source records only when something happened, the availability is taken to be
+the same moment and the event carries the flag `AVAILABILITY_ASSUMED`. The share is
+reported per source by the check `MEDS_AVAILABILITY_PREVENTS_LEAKAGE`. On the MIMIC-IV
+demonstration subset:
+
+| Source | Timed events | Availability assumed |
+|---|---:|---:|
+| `chartevents` | 668,844 | 0.2% |
+| `labevents` | 103,012 | 0.3% |
+| `poe` (orders) | 45,154 | 100% |
+| `omr` (outpatient measurements) | 3,836 | 100% |
+| `transfers`, `services`, `icustays` | 1,374 | 100% |
+| `admissions` | 290 | 95% |
+| `micro_organisms` | 1,989 | 0.8% |
+| every other source, ICD procedures and prescriptions included | 146,751 | 0% |
+
+## Reproducibility
+
+Within one environment, the same delivery, configuration and code give the same
+published rows and the same digests, whatever the number of workers and whichever
+directory the data or the work tree is in; only the run records (`created_at`, the OMOP
+`etl_audit.run` row) differ. `requirements.lock` is that environment. The MIMIC-IV preparation
+writes every file in a fixed row order, so another DuckDB release prepares the same rows
+in the same order; it writes its own version into each Parquet file, though, and the
+lineage ids are built from file hashes, so their values differ between DuckDB releases
+while everything they link stays the same.
 
 ## Converting your own export
 
@@ -100,7 +154,7 @@ the dependencies.
    extract and a study export; the last two describe private data and are included as
    worked examples only.
 2. **Prepare if needed.** A normalized database is flattened first so that lineage
-   stays row-level: `tools/prepare_mimiciv.py`, `tools/prepare_cu.py` and
+   stays row-level: `ehr2trace prepare mimiciv`, `tools/prepare_cu.py` and
    `tools/prepare_ctpe.py` write one Parquet per source plus a manifest of input and
    output hashes, rows added or dropped, and every delivered file they did not carry.
 3. **Look before converting.** `ehr2trace inspect` reads no data; it lists the files it
