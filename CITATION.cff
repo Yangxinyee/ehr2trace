@@ -20,7 +20,7 @@ authors:
     affiliation: Department of Radiology, University of Colorado Anschutz School of Medicine
 repository-code: https://github.com/Yangxinyee/ehr2trace
 license: Apache-2.0
-version: 0.7.1
+version: 0.8.0
 date-released: 2026-12-16
 doi: 10.5281/zenodo.23430726
 abstract: >-

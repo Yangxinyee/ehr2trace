@@ -3,6 +3,72 @@
 All notable changes to EHR2Trace are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 0.8.0
+
+The MEDS time columns change meaning, and MIMIC-IV conversions publish different
+availability times and lineage ids. A layer written by 0.7 is not comparable row for row
+with one written by 0.8; rebuild it.
+
+### Breaking
+
+- MEDS `time` is now when the information became available: a result when it was
+  reported, a diagnosis code at discharge. This is how MIMIC-IV-MEDS and MEDS-DEV task
+  extraction read `time`, so a standard tool that cuts a history at a prediction time
+  no longer sees results that had not been reported yet. The time the event happened is
+  the new extension column `occurrence_time` (extension columns version 3), and rows are
+  ordered by the published `time`.
+  - `meds.time_clock: occurrence` in a dataset configuration restores the previous
+    layout. `metadata/dataset.json` records the clock as `time_clock`.
+  - `available_time` is still written, equal to the availability, and is deprecated; it
+    will be removed in the next minor release.
+- MIMIC-IV: ICD procedure codes become available at the admission's discharge, as
+  diagnoses already did; the procedure date stays the event time. Their availability
+  was previously the procedure date, flagged as assumed; on the demonstration subset the
+  date precedes discharge by a median of seven days.
+- MIMIC-IV: a prescription becomes available at the later of its start and its pharmacy
+  order's entry time. On the demonstration subset 1,404 of 18,087 prescriptions start
+  before that entry. Prescriptions without a pharmacy order stay flagged as assumed.
+- MIMIC-IV: the preparation writes every file sorted on all of its columns, so the
+  source row numbers, and with them every `source_row_id`, differ from 0.7.
+- `source_file` in the source layer is the path under the partition directory rather
+  than the absolute path, and OMOP's `etl_audit.run` names no directory of the machine
+  that ran the conversion.
+
+### Added
+
+- `ehr2trace prepare mimiciv`: the MIMIC-IV preparation runs from an installed package.
+  `tools/prepare_mimiciv.py` remains in the repository with the same arguments.
+- `-d datasets/<name>.yaml` falls back to the shipped configuration of that name outside
+  a checkout.
+- `validation.unit_mix_expected`: a dataset declares a code known to mix units, with the
+  reason and the largest share the second unit may hold.
+- `MEDS_AVAILABILITY_PREVENTS_LEAKAGE` reports the share of each source's events whose
+  availability is assumed, and checks that the deprecated `available_time` agrees with
+  `time`.
+- `as_of_view` accepts a prediction time with a timezone and converts it to UTC.
+  `metadata/dataset.json` states that every time is UTC.
+- The publish workflow refuses to build a release unless the tests workflow passed on
+  the commit being released.
+
+### Changed
+
+- `UNIT_HOMOGENEOUS_PER_CODE` no longer counts a spelling the unit table declares is not
+  a unit (`N/A`), and treats `[U]` and `U` as one unit. `mimiciv.yaml` declares five
+  codes that mix units. On the demonstration subset every check now passes or is
+  skipped (44 passed, 10 skipped).
+- CI converts the MIMIC-IV demonstration subset from the built wheel, in a directory with
+  no checkout, and fails on any failing check.
+- The README documents the MEDS time columns, UTC, the share of assumed availability per
+  source on the demonstration subset, and what is reproducible across environments.
+
+### Compatibility
+
+- Within one environment, the same delivery gives the same published rows and digests
+  whatever the number of workers and whichever directory the data and the work tree are
+  in. Under another DuckDB release the MIMIC-IV preparation writes the same rows in the
+  same order, but `source_row_id` values differ, because they are built from file
+  hashes.
+
 ## 0.7.1
 
 A compatibility release. The data written is unchanged.
