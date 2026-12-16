@@ -23,6 +23,10 @@ Three rules it holds itself to:
   for the ED triage row, whose only time is the stay's arrival: it is carried as
   ``stay_intime`` next to a constant ``time_is_fallback`` column the config turns into a
   flag on every event that uses it.
+* **one row order.** Every output is written sorted on all of its columns. A join or an
+  aggregation leaves rows in whatever order the engine's threads finished, and the
+  converter's lineage ids count rows, so without a sort the same delivery prepared twice,
+  or under another DuckDB release, numbered its rows differently.
 * **lineage across the boundary.** A manifest records the sha256 of every input and
   every output, every raw file under the delivery this script did not read and why,
   every raw column it did not carry and why, so the chain original CSV -> prepared
@@ -55,7 +59,7 @@ from pathlib import Path
 import duckdb
 
 CSV_OPTS = "header=true, all_varchar=true, compression='gzip'"
-TOOL_VERSION = "3"
+TOOL_VERSION = "4"
 
 # The container names a compounded order's BASE row carries when it names no
 # substance. mimiciv.yaml drops them from the named prescriptions; the name recovery
@@ -362,7 +366,12 @@ class Prep:
         started = time.monotonic()
         expected = self.con.execute(f"SELECT count(*) FROM {driving}").fetchone()[0]
         added = self.con.execute(adds).fetchone()[0] if adds else 0
-        self.con.execute(f"COPY ({sql}) TO '{target}' (FORMAT PARQUET, COMPRESSION ZSTD)")
+        # Sorted on every column: the row order, and so every row number the converter's
+        # lineage ids are built from, is a function of the content alone. Rows that tie
+        # on every column are identical, so their relative order cannot show.
+        self.con.execute(
+            f"COPY (SELECT * FROM ({sql}) ORDER BY ALL) TO '{target}' (FORMAT PARQUET, COMPRESSION ZSTD)"
+        )
         actual = self.con.execute(f"SELECT count(*) FROM read_parquet('{target}')").fetchone()[0]
         if actual != expected + added:
             raise SystemExit(
@@ -484,6 +493,11 @@ def build(mimic: Path, ed: Path | None, note: Path | None, out: Path, sample: in
     con = duckdb.connect()
     con.execute(f"PRAGMA threads={threads}")
     con.execute(f"SET memory_limit='{memory_limit}'")
+    # The sort in `emit` is only a fixed order if these are fixed too; their defaults
+    # have changed between DuckDB releases before.
+    con.execute("SET default_order='asc'")
+    con.execute("SET default_null_order='nulls_last'")
+    con.execute("SET preserve_insertion_order=true")
     p = Prep(con, out, sample=sample)
 
     hosp, icu = mimic / "hosp", mimic / "icu"
@@ -576,6 +590,10 @@ def build(mimic: Path, ed: Path | None, note: Path | None, out: Path, sample: in
                 raw="diagnoses_icd",
             )
 
+    # A procedure code carries the date of the procedure, but it is assigned by the coders
+    # with the diagnoses, after discharge. The admission's `dischtime` is carried next to
+    # the date so the dataset config can say when the code became available; the date
+    # stays the event time.
     if p.view("procedures_icd", hosp / "procedures_icd.csv.gz"):
         for version, sid in (("9", "procedures_icd9"), ("10", "procedures_icd10")):
             con.execute(
@@ -585,10 +603,11 @@ def build(mimic: Path, ed: Path | None, note: Path | None, out: Path, sample: in
                 sid,
                 """
                 SELECT p.subject_id, p.hadm_id, p.seq_num, p.chartdate, p.icd_code, p.icd_version,
-                       dp.long_title
+                       dp.long_title, a.dischtime AS hadm_dischtime
                 FROM _px p
                 LEFT JOIN d_icd_procedures dp
                        ON dp.icd_code = p.icd_code AND dp.icd_version = p.icd_version
+                LEFT JOIN admissions a ON a.hadm_id = p.hadm_id
                 """,
                 "_px",
                 raw="procedures_icd",
@@ -705,19 +724,38 @@ def build(mimic: Path, ed: Path | None, note: Path | None, out: Path, sample: in
         )
 
     # ---- medications -------------------------------------------------------------
+    # A prescription row is the pharmacy's copy of an order, and it cannot have been seen
+    # before the pharmacy entered it: on the open demo, 1,404 of 18,087 rows start before
+    # the `entertime` of their pharmacy order. That time is carried from `pharmacy`, keyed
+    # by the order id, and `order_available_time` is the later of it and the start, which
+    # is when the order was both entered and in effect. It is null where the order has no
+    # pharmacy row, so the converter still flags those rows' availability as assumed.
+    have_pharmacy = p.view("pharmacy", hosp / "pharmacy.csv.gz")
     if p.view("prescriptions", hosp / "prescriptions.csv.gz"):
+        entered = (
+            "LEFT JOIN (SELECT pharmacy_id, entertime FROM pharmacy) ph ON ph.pharmacy_id = rx.pharmacy_id"
+            if have_pharmacy
+            else "LEFT JOIN (SELECT CAST(NULL AS VARCHAR) AS pharmacy_id, CAST(NULL AS VARCHAR) AS entertime) ph ON false"
+        )
         p.emit(
             "prescriptions",
-            """
-            SELECT subject_id, hadm_id, pharmacy_id, poe_id, starttime, stoptime,
-                   drug_type, drug, formulary_drug_cd, gsn, ndc, prod_strength,
-                   dose_val_rx, dose_unit_rx, route, doses_per_24_hrs,
+            f"""
+            SELECT rx.subject_id, rx.hadm_id, rx.pharmacy_id, rx.poe_id, rx.starttime, rx.stoptime,
+                   rx.drug_type, rx.drug, rx.formulary_drug_cd, rx.gsn, rx.ndc, rx.prod_strength,
+                   rx.dose_val_rx, rx.dose_unit_rx, rx.route, rx.doses_per_24_hrs,
                    -- the name with its strength and form, which is what the structured
                    -- drug reading needs: `Potassium Chloride` names nothing RxNorm can
                    -- pin down, `Potassium Chloride 10mEq ER Tablet` names one concept
-                   CASE WHEN prod_strength IS NOT NULL AND trim(prod_strength) <> ''
-                        THEN drug || ' ' || prod_strength ELSE drug END AS drug_full
-            FROM prescriptions
+                   CASE WHEN rx.prod_strength IS NOT NULL AND trim(rx.prod_strength) <> ''
+                        THEN rx.drug || ' ' || rx.prod_strength ELSE rx.drug END AS drug_full,
+                   ph.entertime AS pharmacy_entertime,
+                   CASE WHEN try_cast(rx.starttime AS TIMESTAMP) IS NULL
+                          OR try_cast(ph.entertime AS TIMESTAMP) IS NULL THEN NULL
+                        ELSE strftime(greatest(try_cast(rx.starttime AS TIMESTAMP),
+                                               try_cast(ph.entertime AS TIMESTAMP)),
+                                      '%Y-%m-%d %H:%M:%S')
+                   END AS order_available_time
+            FROM prescriptions rx {entered}
             """,
             "prescriptions",
         )
@@ -785,7 +823,7 @@ def build(mimic: Path, ed: Path | None, note: Path | None, out: Path, sample: in
     # dispensing schedule rather than timing a single act. Calling it a dispense is
     # already far closer than calling it an administration, which is what the ED
     # cabinet records were called before.
-    if p.view("pharmacy", hosp / "pharmacy.csv.gz"):
+    if have_pharmacy:
         p.emit(
             "pharmacy",
             f"""

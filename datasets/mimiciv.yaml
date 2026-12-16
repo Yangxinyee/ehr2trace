@@ -414,6 +414,11 @@ sources:
       reason: "stay_id comes from edstays, which publishes every ED stay as a visit."
 
   # -- procedures -----------------------------------------------------------------
+  # The procedure date is the event time. The code itself is assigned with the
+  # diagnoses, after discharge, so it becomes available at the admission's discharge
+  # time, the same assumption the diagnoses make. Before 0.8.0 availability defaulted to
+  # the procedure date and was flagged as assumed; on the open demo the date precedes
+  # discharge by a median of seven days.
   procedures_icd9:
     adapter: parquet
     file_glob: "procedures_icd9.parquet"
@@ -425,6 +430,7 @@ sources:
       person_id:       {from: [subject_id], required: true}
       encounter_id:    {from: [hadm_id]}
       event_time:      {from: [chartdate], required: true}
+      available_time:  {from: [hadm_dischtime]}
       source_code:     {from: [icd_code], required: true}
       source_name:     {from: [long_title]}
       sequence_number: {from: [seq_num]}
@@ -442,6 +448,7 @@ sources:
       person_id:       {from: [subject_id], required: true}
       encounter_id:    {from: [hadm_id]}
       event_time:      {from: [chartdate], required: true}
+      available_time:  {from: [hadm_dischtime]}
       source_code:     {from: [icd_code], required: true}
       source_name:     {from: [long_title]}
       sequence_number: {from: [seq_num]}
@@ -1018,6 +1025,9 @@ sources:
       person_id:    {from: [subject_id], required: true}
       encounter_id: {from: [hadm_id]}
       event_time:   {from: [starttime], required: true}
+      # The later of the start and the pharmacy's entry of the order (see the
+      # preparation); null, and so flagged as assumed, where the order has no pharmacy row.
+      available_time: {from: [order_available_time]}
       end_time:     {from: [stoptime]}
       source_code:  {from: [ndc], required: true}
       source_name:  {from: [drug_full, drug]}
@@ -1049,6 +1059,9 @@ sources:
       doses_per_24_hrs: >-
         The intended frequency. A property of the schedule, not of any one order event;
         the start and stop times are what this export can say.
+      pharmacy_entertime: >-
+        When the pharmacy entered the order, carried from the pharmacy table so that
+        order_available_time, which is derived from it, can be checked against it.
 
   prescriptions_named:
     adapter: parquet
@@ -1075,6 +1088,7 @@ sources:
       person_id:    {from: [subject_id], required: true}
       encounter_id: {from: [hadm_id]}
       event_time:   {from: [starttime], required: true}
+      available_time: {from: [order_available_time]}
       end_time:     {from: [stoptime]}
       source_code:  {from: [drug], required: true}
       source_name:  {from: [drug_full, drug]}
@@ -1089,6 +1103,7 @@ sources:
       gsn: "See prescriptions."
       prod_strength: "Folded into drug_full; see prescriptions."
       doses_per_24_hrs: "See prescriptions."
+      pharmacy_entertime: "See prescriptions."
 
   # The pharmacy's record of a medication order, and where a dispensation is
   # documented. MIMIC-IV on FHIR maps this table to MedicationDispense and that is the
