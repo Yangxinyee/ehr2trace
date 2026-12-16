@@ -1876,33 +1876,78 @@ def _meds_splits(l: Layers) -> CheckResult:
 def _meds_availability(l: Layers) -> CheckResult:
     """Availability must never precede occurrence, and must never be missing.
 
-    An as-of view filters on ``available_time``; if a row claimed to be visible before
-    it happened, that filter would admit the future.
+    An as-of view filters on the availability time -- ``time`` under the default time
+    clock, ``available_time`` under ``meds.time_clock: occurrence`` -- and if a row
+    claimed to be visible before it happened, that filter would admit the future. The
+    deprecated ``available_time`` must also agree with ``time`` where both carry the
+    availability. The share of each source's events whose availability is assumed rather
+    than recorded is reported, so a reader can see which availability times are real.
     """
     files = _meds_files(l)
     if not files:
         return _skip("MEDS not built")
-    if "available_time" not in _meds_columns(files):
-        return CheckResult("", False, "available_time is missing: leakage cannot be prevented")
-    timed, missing, backwards, assumed = _meds_query(
+    columns = _meds_columns(files)
+    clock = l.cfg.meds.time_clock
+    if clock == "available":
+        if "occurrence_time" not in columns:
+            return CheckResult(
+                "", False,
+                "occurrence_time is missing: time cannot be shown never to precede the event "
+                "(a layer built before 0.8.0 carries the occurrence in time; rebuild it)",
+            )
+        occurred, available = "occurrence_time", "time"
+        alias_mismatch = (
+            "count(*) FILTER (WHERE available_time IS DISTINCT FROM time)"
+            if "available_time" in columns else "0"
+        )
+    else:
+        if "available_time" not in columns:
+            return CheckResult("", False, "available_time is missing: leakage cannot be prevented")
+        occurred, available, alias_mismatch = "time", "available_time", "0"
+    timed, missing, backwards, assumed, mismatched = _meds_query(
         files,
-        """
-        SELECT count(*) FILTER (WHERE time IS NOT NULL),
-               count(*) FILTER (WHERE time IS NOT NULL AND available_time IS NULL),
-               count(*) FILTER (WHERE available_time < time),
-               count(*) FILTER (WHERE list_contains(quality_flags, 'AVAILABILITY_ASSUMED'))
+        f"""
+        SELECT count(*) FILTER (WHERE {occurred} IS NOT NULL),
+               count(*) FILTER (WHERE {occurred} IS NOT NULL AND {available} IS NULL),
+               count(*) FILTER (WHERE {available} < {occurred}),
+               count(*) FILTER (WHERE list_contains(quality_flags, 'AVAILABILITY_ASSUMED')),
+               {alias_mismatch}
         FROM meds
         """,
     )[0]
-    ok = int(missing or 0) == 0 and int(backwards or 0) == 0
+    by_source = {
+        str(source): {
+            "timed_events": int(n),
+            "availability_assumed": int(a),
+            "assumed_share": round(int(a) / int(n), 4) if n else 0.0,
+        }
+        for source, n, a in _meds_query(
+            files,
+            f"""
+            SELECT source_table, count(*) FILTER (WHERE {occurred} IS NOT NULL),
+                   count(*) FILTER (WHERE list_contains(quality_flags, 'AVAILABILITY_ASSUMED'))
+            FROM meds GROUP BY source_table ORDER BY source_table
+            """,
+        )
+    }
+    missing, backwards, mismatched = int(missing or 0), int(backwards or 0), int(mismatched or 0)
+    ok = missing == 0 and backwards == 0 and mismatched == 0
+    problems = []
+    if missing:
+        problems.append(f"{missing} rows have no availability")
+    if backwards:
+        problems.append(f"{backwards} claim to predate their own event")
+    if mismatched:
+        problems.append(f"{mismatched} carry a deprecated available_time that disagrees with time")
     return CheckResult(
         "",
         ok,
         f"{int(timed or 0):,} timed events all carry an availability that never precedes "
-        f"occurrence ({int(assumed or 0):,} of them assumed and flagged)"
+        f"occurrence ({int(assumed or 0):,} of them assumed and flagged; time clock {clock})"
         if ok
-        else f"{missing} rows have no availability and {backwards} claim to predate their own event",
-        {"availability_assumed": int(assumed or 0), "timed_events": int(timed or 0)},
+        else "; ".join(problems),
+        {"availability_assumed": int(assumed or 0), "timed_events": int(timed or 0),
+         "time_clock": clock, "assumed_by_source": by_source},
     )
 
 

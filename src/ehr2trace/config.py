@@ -635,6 +635,11 @@ class MedsSpec(BaseModel):
     shard_size: int = 1
     #: never write cohort provenance into event rows (leakage)
     include_membership_label: bool = False
+    #: Which time the MEDS ``time`` column carries. ``available``, the default: when the
+    #: information could first be seen, the convention MIMIC-IV-MEDS and MEDS-DEV task
+    #: extraction read ``time`` by, with the occurrence in ``occurrence_time``.
+    #: ``occurrence``: when the event happened, as releases before 0.8.0 wrote it.
+    time_clock: Literal["available", "occurrence"] = "available"
 
 
 class OpenQuestion(BaseModel):

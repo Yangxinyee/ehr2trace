@@ -58,12 +58,15 @@ def test_the_shards_still_validate_against_the_installed_meds_schema(published):
         meds_spec.DataSchema.validate(pq.read_table(path))
 
 
-def test_dataset_metadata_declares_extension_columns_version_two(published):
+def test_dataset_metadata_declares_its_extension_columns(published):
     metadata = json.loads((published.meds_dir / meds_spec.dataset_metadata_filepath).read_text())
-    assert metadata["extension_columns_version"] == 2
+    assert metadata["extension_columns_version"] == 3
     assert metadata["extension_columns"] == [f.name for f in MEDS_SCHEMA][REQUIRED_MEDS_COLUMNS:]
-    assert metadata["extension_columns_added"]["2"] == list(EXTENSION_COLUMNS_ADDED["2"])
-    assert set(metadata["extension_columns_added"]["2"]) <= set(metadata["extension_columns"])
+    for version in ("2", "3"):
+        assert metadata["extension_columns_added"][version] == list(EXTENSION_COLUMNS_ADDED[version])
+        assert set(metadata["extension_columns_added"][version]) <= set(metadata["extension_columns"])
+    # appended, so a reader that indexes by position sees what it saw before
+    assert metadata["extension_columns"][-1] == "occurrence_time"
 
 
 def test_a_canonical_file_without_the_version_two_columns_still_publishes(tmp_path):
