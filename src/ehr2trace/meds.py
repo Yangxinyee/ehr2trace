@@ -48,7 +48,7 @@ from ehr2trace.schema import EventKind, QualityFlag
 from ehr2trace.terminology import (
     load_build_mappings,
     MappingRegistry,
-    mappings_directory,
+    build_mappings_directory,
     normalize_term,
     resolve_terms_batch,
     TermRequest,
@@ -213,7 +213,7 @@ def build_meds(cfg: DatasetConfig, layout: WorkLayout, vocabulary_dir: Path | No
         "distinct_terms": distinct,
         "resolved_terms": resolved,
         "mapping_entries": len(mappings.entries),
-        "mappings_dir": str(mappings_directory()),
+        "mappings_dir": str(build_mappings_directory()),
         "membership_label_included": cfg.meds.include_membership_label,
         "data_dir": str(layout.meds_dir / meds_spec.data_subdirectory),
     }

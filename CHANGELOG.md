@@ -42,6 +42,11 @@ with one written by 0.8; rebuild it.
   `tools/prepare_mimiciv.py` remains in the repository with the same arguments.
 - `-d datasets/<name>.yaml` falls back to the shipped configuration of that name outside
   a checkout.
+- The mapping registry (`mappings/`) ships with the package. A build reads
+  `EHR_MAPPINGS_DIR`, else `mappings/` in the working directory, else the shipped
+  registry, so the OMOP and MEDS steps run from an installed package; before, they
+  refused to run outside a checkout. Recorded decisions are still written to the working
+  directory.
 - `validation.unit_mix_expected`: a dataset declares a code known to mix units, with the
   reason and the largest share the second unit may hold.
 - `MEDS_AVAILABILITY_PREVENTS_LEAKAGE` reports the share of each source's events whose

@@ -45,7 +45,7 @@ dev = ["pytest>=8", "pyflakes>=3.2"]
 [project.scripts]
 ehr2trace = "ehr2trace.cli:app"
 
-# The packages are listed rather than discovered so that the four resource directories at
+# The packages are listed rather than discovered so that the resource directories at
 # the repository root can be mapped into the wheel as ehr2trace/_data/<name>; resources.py
 # reads them there when installed and from the repository root in a checkout. A new
 # subpackage under src/ehr2trace has to be added here, and the publish workflow's
@@ -57,6 +57,7 @@ packages = [
     "ehr2trace.canonical",
     "ehr2trace.prepare",
     "ehr2trace._data.datasets",
+    "ehr2trace._data.mappings",
     "ehr2trace._data.prompts",
     "ehr2trace._data.reference",
     "ehr2trace._data.reference.plausible_ranges",
@@ -67,12 +68,14 @@ packages = [
 [tool.setuptools.package-dir]
 "" = "src"
 "ehr2trace._data.datasets" = "datasets"
+"ehr2trace._data.mappings" = "mappings"
 "ehr2trace._data.prompts" = "prompts"
 "ehr2trace._data.reference" = "reference"
 "ehr2trace._data.sql" = "sql"
 
 [tool.setuptools.package-data]
 "ehr2trace._data.datasets" = ["*.yaml"]
+"ehr2trace._data.mappings" = ["*.csv"]
 "ehr2trace._data.prompts" = ["*.md"]
 "ehr2trace._data.reference" = ["*.csv"]
 "ehr2trace._data.reference.plausible_ranges" = ["*.csv"]

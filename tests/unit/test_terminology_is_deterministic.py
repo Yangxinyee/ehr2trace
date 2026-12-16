@@ -171,3 +171,20 @@ def test_a_build_refuses_a_missing_mapping_registry(tmp_path, monkeypatch):
     (tmp_path / "present").mkdir()
     monkeypatch.setenv("EHR_MAPPINGS_DIR", str(tmp_path / "present"))
     assert load_build_mappings().entries == {}
+
+
+def test_a_build_outside_a_checkout_reads_the_shipped_registry(tmp_path, monkeypatch):
+    """`pip install ehr2trace` has no mappings/ beside the shell; it builds with the
+    registry the release ships, never with an empty one."""
+    from ehr2trace.resources import resource_dir
+    from ehr2trace.terminology import build_mappings_directory, load_build_mappings, mappings_directory
+
+    monkeypatch.delenv("EHR_MAPPINGS_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert build_mappings_directory() == resource_dir("mappings")
+    assert load_build_mappings().entries
+    # a decision is still recorded beside the shell, not in the package
+    assert mappings_directory() == tmp_path / "mappings"
+    # a mappings/ in the working directory wins
+    (tmp_path / "mappings").mkdir()
+    assert build_mappings_directory() == tmp_path / "mappings"
