@@ -30,7 +30,7 @@ import pyarrow as pa
 from ehr2trace.adapters import get_adapter
 from ehr2trace.adapters.base import PhysicalUnit
 from ehr2trace.config import DatasetConfig, SourceSpec
-from ehr2trace.discover import resolve_source_units
+from ehr2trace.discover import partition_dir, resolve_source_units
 from ehr2trace.hashing import file_sha256, row_sha256, source_cell, source_row_id
 from ehr2trace.paths import StreamingParquetWriter, WorkLayout, task_hash
 from ehr2trace.schema import (
@@ -62,6 +62,10 @@ class IngestTask:
     encounter_role_aliases: list[str]
     null_literals: list[str]
     chunk_rows: int = 200_000
+    #: The file as lineage records it: its path under the partition directory. The
+    #: absolute ``file_path`` is where it is read from on this machine, which belongs in
+    #: the local run report and not in published rows.
+    source_file: str = ""
 
     def digest(self, file_sha: str) -> str:
         return task_hash(
@@ -100,6 +104,7 @@ def plan_ingest(cfg: DatasetConfig, layout: WorkLayout) -> list[IngestTask]:
     tasks: list[IngestTask] = []
     for part in cfg.partitions:
         for source_id, spec in cfg.sources_for(part.id).items():
+            pdir = partition_dir(cfg, part.id, spec)
             for unit in resolve_source_units(cfg, part.id, source_id, spec):
                 tasks.append(
                     IngestTask(
@@ -118,10 +123,20 @@ def plan_ingest(cfg: DatasetConfig, layout: WorkLayout) -> list[IngestTask]:
                         encounter_role_aliases=_aliases(spec, "encounter_id"),
                         null_literals=list(cfg.time.null_literals),
                         chunk_rows=cfg.execution.chunk_rows,
+                        source_file=portable_path(Path(unit.path), pdir),
                     )
                 )
     tasks.sort(key=lambda t: (t.partition_id, t.source_id, t.file_path, t.sheet or ""))
     return tasks
+
+
+def portable_path(path: Path, root: Path) -> str:
+    """``path`` relative to ``root``, in forward slashes, or its file name when it lies
+    elsewhere. The same delivery read from two directories gives the same lineage."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.name
 
 
 def _aliases(spec: SourceSpec, role: str) -> list[str]:
@@ -222,7 +237,7 @@ def run_ingest_task(task: IngestTask) -> IngestResult:
                         "batch": task.batch,
                         "membership_label": task.membership_label,
                         "source_id": task.source_id,
-                        "source_file": task.file_path,
+                        "source_file": task.source_file or Path(task.file_path).name,
                         "source_sheet": task.sheet,
                         "source_row_number": row_number,
                         "source_file_sha256": file_sha,
@@ -324,7 +339,7 @@ def _quarantine_record(
         "dataset_id": task.dataset_id,
         "partition_id": task.partition_id,
         "source_id": task.source_id,
-        "source_file": task.file_path,
+        "source_file": task.source_file or Path(task.file_path).name,
         "source_sheet": task.sheet,
         "source_row_number": row_number,
         "stage": "ingest",

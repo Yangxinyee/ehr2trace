@@ -47,7 +47,6 @@ from ehr2trace.terminology import (
     DOMAIN_FOR_KIND,
     load_build_mappings,
     MappingRegistry,
-    mappings_directory,
     resolve_terms_batch,
     TermRequest,
     Vocabulary,
@@ -1394,14 +1393,16 @@ def _publish_audit(con, cfg: DatasetConfig, layout: WorkLayout, vocabulary, mapp
             vocabulary.version,
             now,
             now,
-            str(layout.manifest_dir / "inputs.json"),
+            # Relative to the dataset's work directory: a run report names the machine's
+            # paths, a published table does not.
+            layout.manifest_dir.joinpath("inputs.json").relative_to(layout.root).as_posix(),
             "; ".join(
                 note
                 for note in (
                     ""
                     if vocabulary.available
                     else "no vocabulary available: every concept_id is 0 and every term is in review",
-                    f"mappings: {len(mappings.entries)} entries from {mappings_directory()}",
+                    f"mappings: {len(mappings.entries)} entries",
                 )
                 if note
             ),
