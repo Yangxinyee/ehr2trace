@@ -58,6 +58,7 @@ with one written by 0.8; rebuild it.
   skipped (44 passed, 10 skipped).
 - CI converts the MIMIC-IV demonstration subset from the built wheel, in a directory with
   no checkout, and fails on any failing check.
+- Lower bound `typer>=0.13`: under typer 0.12 the command line cannot be built at all.
 - The README documents the MEDS time columns, UTC, the share of assumed availability per
   source on the demonstration subset, and what is reproducible across environments.
 
