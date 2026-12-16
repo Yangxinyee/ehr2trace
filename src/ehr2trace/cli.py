@@ -595,6 +595,35 @@ def report(
     raise typer.Exit(code=0)
 
 
+prepare_app = typer.Typer(
+    add_completion=False,
+    help="Flatten a public relational dataset into the shape the converter reads.",
+)
+app.add_typer(prepare_app, name="prepare")
+
+
+@prepare_app.command("mimiciv")
+def prepare_mimiciv(
+    mimic_root: Path = typer.Option(..., "--mimic-root", help="MIMIC-IV release directory holding hosp/ and icu/"),
+    out: Path = typer.Option(..., "--out", help="partition directory to write, e.g. $MIMICIV_DATA_ROOT/mimiciv"),
+    ed_root: Optional[Path] = typer.Option(None, "--ed-root", help="MIMIC-IV-ED ed/ directory"),
+    note_root: Optional[Path] = typer.Option(None, "--note-root", help="MIMIC-IV-Note note/ directory"),
+    sample: int = typer.Option(0, "--sample", help="keep the subjects whose id is divisible by N (0 = all)"),
+    threads: int = typer.Option(16, "--threads", help="DuckDB threads"),
+    memory_limit: str = typer.Option("48GB", "--memory-limit", help="DuckDB memory ceiling"),
+) -> None:
+    """Denormalize MIMIC-IV (and optionally its ED and note modules) into flat Parquet files."""
+    from ehr2trace.prepare.mimiciv import build, print_summary
+
+    if not (mimic_root / "hosp").is_dir():
+        typer.echo(f"error: {mimic_root} has no hosp/ directory", err=True)
+        raise typer.Exit(code=2)
+    manifest = build(mimic_root, ed_root, note_root, out, sample=sample, threads=threads,
+                     memory_limit=memory_limit)
+    print_summary(manifest, out)
+    raise typer.Exit(code=0)
+
+
 def main() -> None:
     try:
         app()

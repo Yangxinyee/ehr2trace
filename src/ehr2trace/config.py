@@ -896,6 +896,11 @@ def find_dataset_config(dataset: str, search: list[Path] | None = None) -> Path:
     p = Path(dataset)
     if p.suffix in {".yaml", ".yml"}:
         candidates.append(p)
+        # `-d datasets/mimiciv.yaml` is how a checkout names a shipped configuration. An
+        # installed package carries the same files, so outside a checkout the relative
+        # path falls back to the shipped copy of that name rather than failing.
+        if not p.is_absolute() and p.parent == Path("datasets"):
+            candidates.append(resource_dir("datasets") / p.name)
     else:
         roots = search or [Path.cwd() / "datasets", resource_dir("datasets")]
         for root in roots:

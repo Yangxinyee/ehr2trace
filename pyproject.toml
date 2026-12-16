@@ -55,6 +55,7 @@ packages = [
     "ehr2trace",
     "ehr2trace.adapters",
     "ehr2trace.canonical",
+    "ehr2trace.prepare",
     "ehr2trace._data.datasets",
     "ehr2trace._data.prompts",
     "ehr2trace._data.reference",

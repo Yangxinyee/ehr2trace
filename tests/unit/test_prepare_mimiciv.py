@@ -1,6 +1,6 @@
 """The MIMIC-IV preparation helpers, on synthetic rows.
 
-``tools/prepare_mimiciv.py`` runs outside the trusted boundary: nothing downstream
+``ehr2trace.prepare.mimiciv`` runs outside the trusted boundary: nothing downstream
 validates it, because everything downstream starts from what it wrote. So the three
 things it is allowed to do -- sample a delivery, turn a wide row into several, and
 lend a name from a linked order -- are tested here on rows small enough to reason
@@ -17,7 +17,7 @@ import json
 import duckdb
 import pytest
 
-from tools.prepare_mimiciv import (
+from ehr2trace.prepare.mimiciv import (
     LOOKUP_REASON,
     long_rows_adds_sql,
     long_rows_sql,
