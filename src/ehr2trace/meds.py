@@ -467,7 +467,7 @@ def _write_code_metadata(con, rows_path: Path, layout: WorkLayout) -> dict[str, 
     most frequent break alphabetically, so the choice is total; a code with no name
     falls back to its source code, then to itself.
     """
-    table = con.execute(
+    table = con.sql(
         f"""
         WITH counted AS (
             SELECT code,
@@ -519,7 +519,7 @@ def _write_code_metadata(con, rows_path: Path, layout: WorkLayout) -> dict[str, 
         LEFT JOIN coded s ON s.code = c.code
         ORDER BY c.code
         """
-    ).arrow().read_all().cast(CODE_METADATA_SCHEMA)
+    ).to_arrow_table().cast(CODE_METADATA_SCHEMA)
     meds_spec.CodeMetadataSchema.validate(table)
     write_table_atomic(table, layout.meds_dir / meds_spec.code_metadata_filepath)
     mapped = int(

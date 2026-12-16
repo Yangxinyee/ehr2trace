@@ -85,10 +85,11 @@ done
 
 This takes a few minutes. `validate` prints one line per check and a summary; a check
 with nothing to examine is reported as skipped, not passed. Without a vocabulary every
-concept id is 0 and every term is queued for review, which the report says. With one
-installed (below), a single check fails on MIMIC-IV by design: a few laboratory codes
-mix unit spellings, and the finding is reported rather than tuned away. The same
-conversion runs in CI on every push.
+concept id is 0 and every term is queued for review, which the report says. One check
+fails on MIMIC-IV by design, with or without a vocabulary installed (below): a few
+laboratory codes mix unit spellings, and the finding is reported rather than tuned away.
+The same conversion runs in CI on every push, and weekly against the latest releases of
+the dependencies.
 
 ## Converting your own export
 
