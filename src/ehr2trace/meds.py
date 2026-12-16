@@ -43,7 +43,7 @@ from ehr2trace.analytics import HEAVY_THREADS, analytic_connection
 from ehr2trace.config import DatasetConfig
 from ehr2trace.errors import BlockerError
 from ehr2trace.hashing import split_of
-from ehr2trace.paths import WorkLayout, write_table_atomic
+from ehr2trace.paths import WorkLayout, portable_path, write_table_atomic
 from ehr2trace.schema import EventKind, QualityFlag
 from ehr2trace.terminology import (
     load_build_mappings,
@@ -217,8 +217,11 @@ def build_meds(cfg: DatasetConfig, layout: WorkLayout, vocabulary_dir: Path | No
         "membership_label_included": cfg.meds.include_membership_label,
         "data_dir": str(layout.meds_dir / meds_spec.data_subdirectory),
     }
+    # the report is shipped with the layer, so it names paths under the work root only
+    recorded = dict(result, mappings_dir=portable_path(result["mappings_dir"], layout.root),
+                    data_dir=portable_path(result["data_dir"], layout.root))
     (layout.meds_dir / "build_report.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True), encoding="utf-8"
+        json.dumps(recorded, indent=2, sort_keys=True), encoding="utf-8"
     )
     return result
 

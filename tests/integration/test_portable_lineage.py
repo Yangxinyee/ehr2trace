@@ -8,6 +8,7 @@ to the partition directory; the absolute one stays in the local run report.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -17,6 +18,7 @@ import polars as pl
 
 from ehr2trace.config import load_dataset_config
 from ehr2trace.ingest import portable_path
+from ehr2trace.meds import build_meds
 from ehr2trace.omop import build_omop
 from tests.integration import test_generic_ehr_pipeline as pipeline
 
@@ -33,7 +35,9 @@ def _convert_from(tmp_path: Path, name: str, monkeypatch):
     monkeypatch.setattr(pipeline, "FIXTURE", data)
     monkeypatch.delenv("OMOP_VOCAB_DIR", raising=False)
     layout = pipeline.run_pipeline(tmp_path / name / "work", workers=1)
-    build_omop(load_dataset_config(pipeline.CONFIG), layout, vocabulary_dir=None)
+    cfg = load_dataset_config(pipeline.CONFIG)
+    build_omop(cfg, layout, vocabulary_dir=None)
+    build_meds(cfg, layout, vocabulary_dir=None)
     return data, layout
 
 
@@ -61,3 +65,14 @@ def test_lineage_is_the_same_from_two_directories(tmp_path, monkeypatch):
         assert not os.path.isabs(input_files)
         for text in (input_files, notes or ""):
             assert str(data) not in text and str(layout.root) not in text
+    # the cache addresses do not name the directory either: a work tree moved elsewhere
+    # reuses what it built instead of rebuilding it
+    def addresses(layout):
+        return sorted(p.relative_to(layout.root).as_posix() for p in layout.canonical_dir.glob("buckets/*/*"))
+    assert addresses(first) and addresses(first) == addresses(second)
+    # nor do the build reports shipped with the OMOP and MEDS layers
+    for layout, data in ((first, first_data), (second, second_data)):
+        for report in (layout.omop_dir / "build_report.json", layout.meds_dir / "build_report.json"):
+            text = report.read_text(encoding="utf-8")
+            leaks = sorted(k for k, v in json.loads(text).items() if str(data) in str(v) or str(layout.root) in str(v))
+            assert not leaks, (report.parent.name, leaks)

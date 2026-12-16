@@ -44,7 +44,7 @@ from ehr2trace.canonical.normalize import (
 )
 from ehr2trace.canonical.values import spec_from_config
 from ehr2trace.config import DatasetConfig
-from ehr2trace.paths import StreamingParquetWriter, WorkLayout, task_hash, write_table_atomic
+from ehr2trace.paths import StreamingParquetWriter, WorkLayout, portable_path, task_hash, write_table_atomic
 from ehr2trace.reference import load_reference, reference_digest
 from ehr2trace.schema import (
     ANCHOR_SCHEMA,
@@ -83,6 +83,10 @@ class StageTask:
         # not what to produce. It still belongs here: it decides which subject lands in
         # which bucket file, so a run resumed under a different partitioning must not
         # reuse these outputs.
+        #
+        # The inputs are source files under the work root, each named by its own content
+        # address, so they enter the address as paths under that root: the same work
+        # tree moved to another directory keeps every staged and canonical address.
         return task_hash(
             "stage",
             CODE_VERSION,
@@ -90,7 +94,7 @@ class StageTask:
             self.partition_id,
             self.source_id,
             self.bucket_count,
-            *sorted(self.inputs),
+            *sorted(portable_path(path, self.work_root) for path in self.inputs),
         )
 
 

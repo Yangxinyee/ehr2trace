@@ -32,7 +32,7 @@ from ehr2trace.adapters.base import PhysicalUnit
 from ehr2trace.config import DatasetConfig, SourceSpec
 from ehr2trace.discover import partition_dir, resolve_source_units
 from ehr2trace.hashing import file_sha256, row_sha256, source_cell, source_row_id
-from ehr2trace.paths import StreamingParquetWriter, WorkLayout, task_hash
+from ehr2trace.paths import StreamingParquetWriter, WorkLayout, portable_path, task_hash
 from ehr2trace.schema import (
     QUARANTINE_SCHEMA,
     SOURCE_BASE_FIELDS,
@@ -128,15 +128,6 @@ def plan_ingest(cfg: DatasetConfig, layout: WorkLayout) -> list[IngestTask]:
                 )
     tasks.sort(key=lambda t: (t.partition_id, t.source_id, t.file_path, t.sheet or ""))
     return tasks
-
-
-def portable_path(path: Path, root: Path) -> str:
-    """``path`` relative to ``root``, in forward slashes, or its file name when it lies
-    elsewhere. The same delivery read from two directories gives the same lineage."""
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return path.name
 
 
 def _aliases(spec: SourceSpec, role: str) -> list[str]:

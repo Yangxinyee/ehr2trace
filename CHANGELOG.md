@@ -31,8 +31,10 @@ with one written by 0.8; rebuild it.
 - MIMIC-IV: the preparation writes every file sorted on all of its columns, so the
   source row numbers, and with them every `source_row_id`, differ from 0.7.
 - `source_file` in the source layer is the path under the partition directory rather
-  than the absolute path, and OMOP's `etl_audit.run` names no directory of the machine
-  that ran the conversion.
+  than the absolute path. OMOP's `etl_audit.run` and the build reports shipped with the
+  OMOP and MEDS layers name no directory of the machine that ran the conversion, and no
+  cache address depends on where the work tree is, so a moved work tree is reused
+  rather than rebuilt.
 
 ### Added
 
