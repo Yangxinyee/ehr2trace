@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ehr2trace"
-version = "0.7.1"
+version = "0.8.0"
 description = "Deterministic local EHR (txt/xlsx) -> OMOP CDM 5.4 + MEDS converter with row-level lineage"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -27,7 +27,7 @@ dependencies = [
     "duckdb>=1.5.5,<3",
     "openpyxl>=3.1",
     "pydantic>=2.6,<3",
-    "typer>=0.12",
+    "typer>=0.13",
     "httpx>=0.27",
     "pyyaml>=6",
     # MEDS is pinned exactly: the schema is a data contract, never track main.
@@ -38,6 +38,7 @@ dependencies = [
 Repository = "https://github.com/Yangxinyee/ehr2trace"
 Paper = "https://arxiv.org/abs/2609.38193"
 Issues = "https://github.com/Yangxinyee/ehr2trace/issues"
+Changelog = "https://github.com/Yangxinyee/ehr2trace/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pyflakes>=3.2"]
@@ -45,7 +46,7 @@ dev = ["pytest>=8", "pyflakes>=3.2"]
 [project.scripts]
 ehr2trace = "ehr2trace.cli:app"
 
-# The packages are listed rather than discovered so that the four resource directories at
+# The packages are listed rather than discovered so that the resource directories at
 # the repository root can be mapped into the wheel as ehr2trace/_data/<name>; resources.py
 # reads them there when installed and from the repository root in a checkout. A new
 # subpackage under src/ehr2trace has to be added here, and the publish workflow's
@@ -55,7 +56,9 @@ packages = [
     "ehr2trace",
     "ehr2trace.adapters",
     "ehr2trace.canonical",
+    "ehr2trace.prepare",
     "ehr2trace._data.datasets",
+    "ehr2trace._data.mappings",
     "ehr2trace._data.prompts",
     "ehr2trace._data.reference",
     "ehr2trace._data.reference.plausible_ranges",
@@ -66,12 +69,14 @@ packages = [
 [tool.setuptools.package-dir]
 "" = "src"
 "ehr2trace._data.datasets" = "datasets"
+"ehr2trace._data.mappings" = "mappings"
 "ehr2trace._data.prompts" = "prompts"
 "ehr2trace._data.reference" = "reference"
 "ehr2trace._data.sql" = "sql"
 
 [tool.setuptools.package-data]
 "ehr2trace._data.datasets" = ["*.yaml"]
+"ehr2trace._data.mappings" = ["*.csv"]
 "ehr2trace._data.prompts" = ["*.md"]
 "ehr2trace._data.reference" = ["*.csv"]
 "ehr2trace._data.reference.plausible_ranges" = ["*.csv"]

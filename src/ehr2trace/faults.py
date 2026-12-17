@@ -463,7 +463,7 @@ def _leak_label_into_meds(layout: WorkLayout, cfg: DatasetConfig) -> str:
 @fault(
     "AVAILABILITY_PRECEDES_OCCURRENCE",
     "meds",
-    "available_time is the field that stops a model reading a lab result before the "
+    "The availability time is what stops a model reading a lab result before the "
     "lab reported it. Defaulting it to the event time -- the obvious thing to do when "
     "a result time is missing -- removes the protection while leaving the column "
     "populated and the schema valid.",
@@ -478,17 +478,32 @@ def _availability_before_event(layout: WorkLayout, cfg: DatasetConfig) -> str:
     touched = 0
     for shard in shards[:200]:
         frame = pl.read_parquet(shard)
-        if "available_time" not in frame.columns:
-            continue
-        _replace(
-            shard,
-            frame.with_columns(
+        if "occurrence_time" in frame.columns:
+            # `time` is the availability: move it, and its deprecated copy, six hours
+            # earlier, which puts it before the occurrence wherever a result was reported
+            # within six hours. Every row moves by the same amount, so the shard stays in
+            # time order and only the availability check has anything to see.
+            earlier = (
                 pl.when(pl.col("time").is_not_null())
                 .then(pl.col("time") - pl.duration(hours=6))
-                .otherwise(pl.col("available_time"))
-                .alias("available_time")
-            ),
-        )
+                .otherwise(pl.col("time"))
+            )
+            moved = [earlier.alias("time")]
+            if "available_time" in frame.columns:
+                moved.append(earlier.alias("available_time"))
+            _replace(shard, frame.with_columns(moved))
+        elif "available_time" in frame.columns:
+            _replace(
+                shard,
+                frame.with_columns(
+                    pl.when(pl.col("time").is_not_null())
+                    .then(pl.col("time") - pl.duration(hours=6))
+                    .otherwise(pl.col("available_time"))
+                    .alias("available_time")
+                ),
+            )
+        else:
+            continue
         touched += 1
     return f"availability moved six hours earlier in {touched} shards"
 

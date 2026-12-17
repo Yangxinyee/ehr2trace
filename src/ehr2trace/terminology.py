@@ -121,9 +121,24 @@ def load_build_mappings() -> "MappingRegistry":
     2026-09-17 reproducibility rebuilds did exactly that from the paper checkout and
     reported the difference as the converter's.
     """
+    return MappingRegistry.load(build_mappings_directory())
+
+
+def build_mappings_directory() -> Path:
+    """The registry directory a build reads, or a refusal when there is none.
+
+    A build reads, in order: the directory ``EHR_MAPPINGS_DIR`` names, which must exist;
+    ``mappings/`` in the working directory; the registry that ships with the package,
+    which is the repository's ``mappings/`` at the release. So an installed package
+    builds with the released mappings, and no build runs on an empty registry. Recording
+    a decision still writes to ``mappings_directory()``, never into the package.
+    """
     from ehr2trace.errors import BlockerError
+    from ehr2trace.resources import resource_dir
 
     directory = mappings_directory()
+    if not directory.is_dir() and not os.environ.get("EHR_MAPPINGS_DIR"):
+        directory = resource_dir("mappings")
     if not directory.is_dir():
         raise BlockerError(
             "MAPPINGS_DIR_MISSING",
@@ -131,7 +146,7 @@ def load_build_mappings() -> "MappingRegistry":
             "mappings/, or set EHR_MAPPINGS_DIR to it",
             needed_from="operator",
         )
-    return MappingRegistry.load(directory)
+    return directory
 
 
 @dataclass

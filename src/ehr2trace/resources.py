@@ -16,6 +16,7 @@ _REPOSITORY_ROOT = _PACKAGE_DIR.parents[1]
 
 
 def resource_dir(name: str) -> Path:
-    """The directory of one shipped resource: ``reference``, ``sql``, ``prompts`` or ``datasets``."""
+    """The directory of one shipped resource: ``reference``, ``sql``, ``prompts``,
+    ``datasets`` or ``mappings``."""
     packaged = _PACKAGE_DIR / "_data" / name
     return packaged if packaged.is_dir() else _REPOSITORY_ROOT / name

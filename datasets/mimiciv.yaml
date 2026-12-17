@@ -68,10 +68,44 @@ validation:
   # it rather than left at the 0.5 default, so the gap is stated instead of failing every
   # run, and a regression still trips the check.
   visit_detail_concept_coverage_min: 0.35
+  # Laboratory and charted codes that report one analyte in two unit families no exact
+  # conversion links. These are how MIMIC-IV reports them, not conversion errors, so
+  # they are declared rather than left failing every run; UNIT_HOMOGENEOUS_PER_CODE
+  # still reports each measured share, and fails if one exceeds its bound or another
+  # code starts mixing. Spellings the unit table declares are not units (`N/A`) and
+  # spellings of one unit (`U/L`, `[U]/L`) no longer count as a mix at all.
+  unit_mix_expected:
+    "51249":
+      max_share: 0.5
+      reason: >-
+        MCHC is reported in g/dL and as a percentage, numerically the same quantity
+        under two conventions, which no unit conversion links.
+    "51099":
+      max_share: 0.5
+      reason: >-
+        The urine protein/creatinine ratio is reported as mg/mg and as a bare ratio,
+        the same dimensionless quantity written two ways.
+    "51464":
+      max_share: 0.5
+      reason: >-
+        Urine bilirubin is reported in mg/dL and in EU/dL; an Ehrlich unit is not a
+        unit UCUM converts.
+    "227441":
+      max_share: 0.5
+      reason: >-
+        The charted measured LDL carries a mass concentration in most rows and a unit
+        of activity in a few, as charted.
+    ED_PAIN:
+      max_share: 0.5
+      reason: >-
+        The emergency department pain score is a free-text column with no unit. A
+        number followed by a word that is also a unit spelling reads as a value with
+        that unit; a pain score has none.
   note: >-
     VISIT_DETAIL concept coverage is 39.16% and declared at 0.35 until the ward and service
-    names in review/pending.csv are decided; VISIT_OCCURRENCE is at 100%. Every other
-    threshold is the remediation plan's default.
+    names in review/pending.csv are decided; VISIT_OCCURRENCE is at 100%. Five codes
+    declare a unit mix (unit_mix_expected). Every other threshold is the remediation
+    plan's default.
 
 out_of_scope:
   # T2.M11, T4.4: the delivered files this conversion deliberately does not read. The
@@ -414,6 +448,11 @@ sources:
       reason: "stay_id comes from edstays, which publishes every ED stay as a visit."
 
   # -- procedures -----------------------------------------------------------------
+  # The procedure date is the event time. The code itself is assigned with the
+  # diagnoses, after discharge, so it becomes available at the admission's discharge
+  # time, the same assumption the diagnoses make. Before 0.8.0 availability defaulted to
+  # the procedure date and was flagged as assumed; on the open demo the date precedes
+  # discharge by a median of seven days.
   procedures_icd9:
     adapter: parquet
     file_glob: "procedures_icd9.parquet"
@@ -425,6 +464,7 @@ sources:
       person_id:       {from: [subject_id], required: true}
       encounter_id:    {from: [hadm_id]}
       event_time:      {from: [chartdate], required: true}
+      available_time:  {from: [hadm_dischtime]}
       source_code:     {from: [icd_code], required: true}
       source_name:     {from: [long_title]}
       sequence_number: {from: [seq_num]}
@@ -442,6 +482,7 @@ sources:
       person_id:       {from: [subject_id], required: true}
       encounter_id:    {from: [hadm_id]}
       event_time:      {from: [chartdate], required: true}
+      available_time:  {from: [hadm_dischtime]}
       source_code:     {from: [icd_code], required: true}
       source_name:     {from: [long_title]}
       sequence_number: {from: [seq_num]}
@@ -1018,6 +1059,9 @@ sources:
       person_id:    {from: [subject_id], required: true}
       encounter_id: {from: [hadm_id]}
       event_time:   {from: [starttime], required: true}
+      # The later of the start and the pharmacy's entry of the order (see the
+      # preparation); null, and so flagged as assumed, where the order has no pharmacy row.
+      available_time: {from: [order_available_time]}
       end_time:     {from: [stoptime]}
       source_code:  {from: [ndc], required: true}
       source_name:  {from: [drug_full, drug]}
@@ -1049,6 +1093,9 @@ sources:
       doses_per_24_hrs: >-
         The intended frequency. A property of the schedule, not of any one order event;
         the start and stop times are what this export can say.
+      pharmacy_entertime: >-
+        When the pharmacy entered the order, carried from the pharmacy table so that
+        order_available_time, which is derived from it, can be checked against it.
 
   prescriptions_named:
     adapter: parquet
@@ -1075,6 +1122,7 @@ sources:
       person_id:    {from: [subject_id], required: true}
       encounter_id: {from: [hadm_id]}
       event_time:   {from: [starttime], required: true}
+      available_time: {from: [order_available_time]}
       end_time:     {from: [stoptime]}
       source_code:  {from: [drug], required: true}
       source_name:  {from: [drug_full, drug]}
@@ -1089,6 +1137,7 @@ sources:
       gsn: "See prescriptions."
       prod_strength: "Folded into drug_full; see prescriptions."
       doses_per_24_hrs: "See prescriptions."
+      pharmacy_entertime: "See prescriptions."
 
   # The pharmacy's record of a medication order, and where a dispensation is
   # documented. MIMIC-IV on FHIR maps this table to MedicationDispense and that is the

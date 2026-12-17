@@ -3,10 +3,16 @@
 MEDS is the event-stream view: one row per event, each subject whole and time-sorted.
 Everything interesting about this conversion is about what is *not* written.
 
-* ``available_time`` is an extension column and is the field that makes an
-  availability-aware model possible at all. Where the source says only when something
-  happened, not when anyone could see it, the same time is used and the row is flagged
-  ``AVAILABILITY_ASSUMED`` rather than left looking like ground truth.
+* ``time`` is when the information became available: a result at the time it was
+  reported, not the time the specimen was drawn. That is how MIMIC-IV-MEDS and the
+  MEDS-DEV task extraction read ``time``, so a standard tool that cuts a history at a
+  prediction time sees only what existed then. The time the event happened is the
+  extension column ``occurrence_time``. Where the source says only when something
+  happened, not when anyone could see it, the occurrence is used and the row is flagged
+  ``AVAILABILITY_ASSUMED`` rather than left looking like ground truth. ``meds.time_clock:
+  occurrence`` writes the occurrence into ``time`` instead, as releases before 0.8.0 did.
+* Times are UTC, without a zone attached: the conversion turned every source time into
+  UTC with the zone the dataset config declares.
 * The cohort label, the partition id and the file names do **not** appear in event
   rows. The label is the thing a model would be asked to predict, and a directory name
   that encodes it is the most direct leak there is. It stays in the audit layer.
@@ -37,12 +43,12 @@ from ehr2trace.analytics import HEAVY_THREADS, analytic_connection
 from ehr2trace.config import DatasetConfig
 from ehr2trace.errors import BlockerError
 from ehr2trace.hashing import split_of
-from ehr2trace.paths import WorkLayout, write_table_atomic
+from ehr2trace.paths import WorkLayout, portable_path, write_table_atomic
 from ehr2trace.schema import EventKind, QualityFlag
 from ehr2trace.terminology import (
     load_build_mappings,
     MappingRegistry,
-    mappings_directory,
+    build_mappings_directory,
     normalize_term,
     resolve_terms_batch,
     TermRequest,
@@ -92,17 +98,29 @@ MEDS_SCHEMA = pa.schema(
         pa.field("action", pa.string()),
         # Where a visit discharged to, as the source wrote it.
         pa.field("discharged_to", pa.string()),
+        # -- extension columns version 3 (0.8.0) ------------------------------------------
+        # When the event happened. ``time`` carries when it became available.
+        pa.field("occurrence_time", pa.timestamp("us")),
     ]
 )
 
 #: Bumped whenever an extension column is added or changes meaning; recorded in
 #: ``dataset.json`` next to the full list so a reader can tell which columns to expect.
 #: 1: the columns up to ``quality_flags``. 2: the seven added on 2026-09-13.
-EXTENSION_COLUMNS_VERSION = 2
+#: 3: ``occurrence_time``, added when ``time`` became the availability time (0.8.0).
+EXTENSION_COLUMNS_VERSION = 3
 EXTENSION_COLUMNS_ADDED: dict[str, tuple[str, ...]] = {
     "2": (
         "value_number_normalized", "unit_normalized", "rate_source", "rate", "rate_unit",
         "action", "discharged_to",
+    ),
+    "3": ("occurrence_time",),
+}
+#: Columns still written for readers of earlier releases, and what replaces them.
+DEPRECATED_COLUMNS: dict[str, str] = {
+    "available_time": (
+        "the availability time, which `time` now carries under the default time_clock "
+        "`available`; written for one more release and then removed"
     ),
 }
 #: The required MEDS columns come first; everything after them is this project's.
@@ -155,7 +173,7 @@ def build_meds(cfg: DatasetConfig, layout: WorkLayout, vocabulary_dir: Path | No
 
         rows_path = layout.meds_dir / "_rows.parquet"
         rows_path.parent.mkdir(parents=True, exist_ok=True)
-        _materialize_rows(con, rows_path, scratch)
+        _materialize_rows(con, rows_path, scratch, cfg.meds.time_clock)
 
         subjects = [int(r[0]) for r in con.execute(
             f"SELECT DISTINCT subject_id FROM read_parquet('{rows_path}') ORDER BY subject_id"
@@ -195,12 +213,15 @@ def build_meds(cfg: DatasetConfig, layout: WorkLayout, vocabulary_dir: Path | No
         "distinct_terms": distinct,
         "resolved_terms": resolved,
         "mapping_entries": len(mappings.entries),
-        "mappings_dir": str(mappings_directory()),
+        "mappings_dir": str(build_mappings_directory()),
         "membership_label_included": cfg.meds.include_membership_label,
         "data_dir": str(layout.meds_dir / meds_spec.data_subdirectory),
     }
+    # the report is shipped with the layer, so it names paths under the work root only
+    recorded = dict(result, mappings_dir=portable_path(result["mappings_dir"], layout.root),
+                    data_dir=portable_path(result["data_dir"], layout.root))
     (layout.meds_dir / "build_report.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True), encoding="utf-8"
+        json.dumps(recorded, indent=2, sort_keys=True), encoding="utf-8"
     )
     return result
 
@@ -311,11 +332,12 @@ def _code_sql(event: str = "e", term: str = "m") -> str:
 LINKS_PER_BUCKET = 50_000_000
 
 
-def _materialize_rows(con, out_path: Path, scratch_dir: Path) -> None:
+def _materialize_rows(con, out_path: Path, scratch_dir: Path, time_clock: str = "available") -> None:
     """Join, code and order every event once, out of core.
 
     The ordering is the sharding contract: subjects in order, each subject's events in
-    time order, ties broken deterministically so two runs produce identical bytes.
+    order of the published ``time``, ties broken deterministically so two runs produce
+    identical bytes.
 
     Collapsing the lineage links runs as its own pass rather than as a CTE inside the
     join. A grouped ``list()`` is one of the operators that cannot spill -- the
@@ -350,6 +372,14 @@ def _materialize_rows(con, out_path: Path, scratch_dir: Path) -> None:
     def optional(name: str, sql_type: str) -> str:
         return f"e.{name}" if name in present else f"CAST(NULL AS {sql_type})"
 
+    available = "coalesce(e.available_time, e.event_time)"
+    if time_clock == "available":
+        published_time = available
+    elif time_clock == "occurrence":
+        published_time = "e.event_time"
+    else:
+        raise ValueError(f"unknown meds.time_clock {time_clock!r}")
+
     con.execute(
         f"""
         COPY (
@@ -357,13 +387,13 @@ def _materialize_rows(con, out_path: Path, scratch_dir: Path) -> None:
                 SELECT event_id, source_row_ids FROM read_parquet('{links_path}')
             )
             SELECT e.subject_id,
-                   e.event_time AS time,
+                   {published_time} AS time,
                    {_code_sql()} AS code,
                    CAST(e.value_number AS FLOAT) AS numeric_value,
                    e.value_text AS text_value,
                    e.event_id,
                    e.encounter_id,
-                   coalesce(e.available_time, e.event_time) AS available_time,
+                   {available} AS available_time,
                    e.end_time,
                    e.source_id AS source_table,
                    coalesce(l.source_row_ids, []) AS source_row_ids,
@@ -386,11 +416,12 @@ def _materialize_rows(con, out_path: Path, scratch_dir: Path) -> None:
                    {optional('rate', 'DOUBLE')} AS rate,
                    {optional('rate_unit', 'VARCHAR')} AS rate_unit,
                    {optional('action', 'VARCHAR')} AS action,
-                   {optional('discharged_to', 'VARCHAR')} AS discharged_to
+                   {optional('discharged_to', 'VARCHAR')} AS discharged_to,
+                   e.event_time AS occurrence_time
             FROM evt e
             LEFT JOIN term_map m ON m.code_system = e.code_system AND m.source_code = e.source_code
             LEFT JOIN links l ON l.event_id = e.event_id
-            ORDER BY e.subject_id, e.event_time NULLS FIRST, code, e.event_id
+            ORDER BY e.subject_id, time NULLS FIRST, code, e.event_id
         ) TO '{out_path}' (FORMAT PARQUET, COMPRESSION ZSTD)
         """
     )
@@ -546,10 +577,21 @@ def _dataset_metadata(cfg: DatasetConfig, vocabulary) -> dict[str, Any]:
             version: list(columns) for version, columns in EXTENSION_COLUMNS_ADDED.items()
         },
         "vocabulary_version": vocabulary.version,
+        "time_clock": cfg.meds.time_clock,
+        "time_zone": "UTC",
+        "deprecated_columns": dict(DEPRECATED_COLUMNS),
         "notes": (
-            "available_time is the field that prevents time leakage: an as-of view must "
-            "use only rows with available_time <= prediction_time. Cohort membership is "
-            "deliberately absent from event rows and lives in the audit layer."
+            (
+                "time is when the information became available, and occurrence_time when "
+                "the event happened; an as-of view keeps the rows with time <= "
+                "prediction_time. "
+                if cfg.meds.time_clock == "available"
+                else "time is when the event happened, and available_time when the "
+                "information became available; an as-of view must keep only the rows with "
+                "available_time <= prediction_time, never filter on time. "
+            )
+            + "Every time is UTC with no zone attached. Cohort membership is deliberately "
+            "absent from event rows and lives in the audit layer."
         ),
     }
 
@@ -570,9 +612,14 @@ def _vocab_dir() -> Path | None:
 def as_of_view(layout: WorkLayout, prediction_time: datetime, subject_id: int | None = None):
     """The rows a model may see at ``prediction_time``.
 
-    Filtered on ``available_time``, not on ``time``: a result collected before the
-    prediction point but released after it did not exist yet, and training on it is the
-    quiet kind of leakage that makes a model look excellent and be useless.
+    Filtered on when each row became available, not on when it happened: a result
+    collected before the prediction point but released after it did not exist yet, and
+    training on it is the quiet kind of leakage that makes a model look excellent and be
+    useless. Under the default time clock that is ``time`` itself; a layer written with
+    ``meds.time_clock: occurrence`` keeps it in ``available_time``.
+
+    MEDS times are UTC with no zone attached. A ``prediction_time`` that carries a zone
+    is converted to UTC first; one without a zone is taken to be UTC already.
     """
     import polars as pl
 
@@ -580,9 +627,29 @@ def as_of_view(layout: WorkLayout, prediction_time: datetime, subject_id: int | 
     files = sorted(str(p) for p in data_dir.rglob("*.parquet"))
     if not files:
         return pl.DataFrame()
+    cutoff = utc_naive(prediction_time)
     frame = pl.scan_parquet(files)
     if subject_id is not None:
         frame = frame.filter(pl.col("subject_id") == subject_id)
-    return frame.filter(
-        pl.col("available_time").is_null() | (pl.col("available_time") <= prediction_time)
-    ).collect()
+    column = "time" if published_time_clock(layout) == "available" else "available_time"
+    return frame.filter(pl.col(column).is_null() | (pl.col(column) <= cutoff)).collect()
+
+
+def utc_naive(moment: datetime) -> datetime:
+    """``moment`` as the naive UTC datetime MEDS stores; a naive input is UTC already."""
+    if moment.tzinfo is None or moment.tzinfo.utcoffset(moment) is None:
+        return moment
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def published_time_clock(layout: WorkLayout) -> str:
+    """The time clock a published MEDS layer was written with, from its metadata.
+
+    A layer whose metadata does not say was written before the choice existed, when
+    ``time`` was always the occurrence.
+    """
+    path = layout.meds_dir / meds_spec.dataset_metadata_filepath
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8")).get("time_clock", "occurrence"))
+    except (OSError, ValueError):
+        return "occurrence"

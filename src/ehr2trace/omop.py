@@ -40,14 +40,13 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from ehr2trace.config import DatasetConfig
-from ehr2trace.paths import WorkLayout
+from ehr2trace.paths import WorkLayout, portable_path
 from ehr2trace.resources import resource_dir
 from ehr2trace.schema import EventKind, QualityFlag
 from ehr2trace.terminology import (
     DOMAIN_FOR_KIND,
     load_build_mappings,
     MappingRegistry,
-    mappings_directory,
     resolve_terms_batch,
     TermRequest,
     Vocabulary,
@@ -138,8 +137,11 @@ def build_omop(cfg: DatasetConfig, layout: WorkLayout, vocabulary_dir: Path | No
         ),
         "lineage_rows": stats.tables.get("_lineage", 0),
     }
+    # the report is shipped with the layer, so it names paths under the work root only
+    recorded = dict(result, database=portable_path(db_path, layout.root),
+                    pending_csv=portable_path(pending, layout.root) if pending else None)
     (layout.omop_dir / "build_report.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True), encoding="utf-8"
+        json.dumps(recorded, indent=2, sort_keys=True), encoding="utf-8"
     )
     vocabulary.close()
     return result
@@ -1394,14 +1396,16 @@ def _publish_audit(con, cfg: DatasetConfig, layout: WorkLayout, vocabulary, mapp
             vocabulary.version,
             now,
             now,
-            str(layout.manifest_dir / "inputs.json"),
+            # Relative to the dataset's work directory: a run report names the machine's
+            # paths, a published table does not.
+            layout.manifest_dir.joinpath("inputs.json").relative_to(layout.root).as_posix(),
             "; ".join(
                 note
                 for note in (
                     ""
                     if vocabulary.available
                     else "no vocabulary available: every concept_id is 0 and every term is in review",
-                    f"mappings: {len(mappings.entries)} entries from {mappings_directory()}",
+                    f"mappings: {len(mappings.entries)} entries",
                 )
                 if note
             ),

@@ -21,6 +21,16 @@ import pyarrow.parquet as pq
 PARTIAL_SUFFIX = ".partial"
 
 
+def portable_path(path: Path | str, root: Path | str) -> str:
+    """``path`` relative to ``root``, in forward slashes, or its file name when it lies
+    elsewhere. What is recorded about a run then names no directory of the machine that
+    ran it, and the same delivery read from two directories gives the same lineage."""
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
 def task_hash(*parts: object) -> str:
     """Content address of a task: same inputs, same name, same bytes."""
     h = hashlib.sha256()

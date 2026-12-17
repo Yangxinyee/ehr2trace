@@ -1876,33 +1876,78 @@ def _meds_splits(l: Layers) -> CheckResult:
 def _meds_availability(l: Layers) -> CheckResult:
     """Availability must never precede occurrence, and must never be missing.
 
-    An as-of view filters on ``available_time``; if a row claimed to be visible before
-    it happened, that filter would admit the future.
+    An as-of view filters on the availability time -- ``time`` under the default time
+    clock, ``available_time`` under ``meds.time_clock: occurrence`` -- and if a row
+    claimed to be visible before it happened, that filter would admit the future. The
+    deprecated ``available_time`` must also agree with ``time`` where both carry the
+    availability. The share of each source's events whose availability is assumed rather
+    than recorded is reported, so a reader can see which availability times are real.
     """
     files = _meds_files(l)
     if not files:
         return _skip("MEDS not built")
-    if "available_time" not in _meds_columns(files):
-        return CheckResult("", False, "available_time is missing: leakage cannot be prevented")
-    timed, missing, backwards, assumed = _meds_query(
+    columns = _meds_columns(files)
+    clock = l.cfg.meds.time_clock
+    if clock == "available":
+        if "occurrence_time" not in columns:
+            return CheckResult(
+                "", False,
+                "occurrence_time is missing: time cannot be shown never to precede the event "
+                "(a layer built before 0.8.0 carries the occurrence in time; rebuild it)",
+            )
+        occurred, available = "occurrence_time", "time"
+        alias_mismatch = (
+            "count(*) FILTER (WHERE available_time IS DISTINCT FROM time)"
+            if "available_time" in columns else "0"
+        )
+    else:
+        if "available_time" not in columns:
+            return CheckResult("", False, "available_time is missing: leakage cannot be prevented")
+        occurred, available, alias_mismatch = "time", "available_time", "0"
+    timed, missing, backwards, assumed, mismatched = _meds_query(
         files,
-        """
-        SELECT count(*) FILTER (WHERE time IS NOT NULL),
-               count(*) FILTER (WHERE time IS NOT NULL AND available_time IS NULL),
-               count(*) FILTER (WHERE available_time < time),
-               count(*) FILTER (WHERE list_contains(quality_flags, 'AVAILABILITY_ASSUMED'))
+        f"""
+        SELECT count(*) FILTER (WHERE {occurred} IS NOT NULL),
+               count(*) FILTER (WHERE {occurred} IS NOT NULL AND {available} IS NULL),
+               count(*) FILTER (WHERE {available} < {occurred}),
+               count(*) FILTER (WHERE list_contains(quality_flags, 'AVAILABILITY_ASSUMED')),
+               {alias_mismatch}
         FROM meds
         """,
     )[0]
-    ok = int(missing or 0) == 0 and int(backwards or 0) == 0
+    by_source = {
+        str(source): {
+            "timed_events": int(n),
+            "availability_assumed": int(a),
+            "assumed_share": round(int(a) / int(n), 4) if n else 0.0,
+        }
+        for source, n, a in _meds_query(
+            files,
+            f"""
+            SELECT source_table, count(*) FILTER (WHERE {occurred} IS NOT NULL),
+                   count(*) FILTER (WHERE list_contains(quality_flags, 'AVAILABILITY_ASSUMED'))
+            FROM meds GROUP BY source_table ORDER BY source_table
+            """,
+        )
+    }
+    missing, backwards, mismatched = int(missing or 0), int(backwards or 0), int(mismatched or 0)
+    ok = missing == 0 and backwards == 0 and mismatched == 0
+    problems = []
+    if missing:
+        problems.append(f"{missing} rows have no availability")
+    if backwards:
+        problems.append(f"{backwards} claim to predate their own event")
+    if mismatched:
+        problems.append(f"{mismatched} carry a deprecated available_time that disagrees with time")
     return CheckResult(
         "",
         ok,
         f"{int(timed or 0):,} timed events all carry an availability that never precedes "
-        f"occurrence ({int(assumed or 0):,} of them assumed and flagged)"
+        f"occurrence ({int(assumed or 0):,} of them assumed and flagged; time clock {clock})"
         if ok
-        else f"{missing} rows have no availability and {backwards} claim to predate their own event",
-        {"availability_assumed": int(assumed or 0), "timed_events": int(timed or 0)},
+        else "; ".join(problems),
+        {"availability_assumed": int(assumed or 0), "timed_events": int(timed or 0),
+         "time_clock": clock, "assumed_by_source": by_source},
     )
 
 
@@ -2097,7 +2142,7 @@ _UCUM_BASES = frozenset({
     "kat", "%", "bar",
 })
 _UCUM_PREFIXES = ("da", "y", "z", "a", "f", "p", "n", "u", "m", "c", "d", "h", "k", "g", "t")
-_UCUM_ALIASES = {"eq": "mol", "iu": "u", "[iu]": "u", "hr": "h", "hrs": "h", "hour": "h", "hours": "h", "sec": "s", "day": "d", "days": "d"}
+_UCUM_ALIASES = {"eq": "mol", "iu": "u", "[iu]": "u", "[u]": "u", "hr": "h", "hrs": "h", "hour": "h", "hours": "h", "sec": "s", "day": "d", "days": "d"}
 
 
 def unit_family(unit: str, units=None) -> str:
@@ -3737,9 +3782,12 @@ def _unit_homogeneous_per_code(l: Layers) -> CheckResult:
 
     Reads rows per (code, unit) over the measured events -- the normalized unit where the
     build has one, else the source spelling -- with the unit and conversion tables
-    through ``ehr2trace.reference``. Reports every code whose units fall in more than one
-    family; fails when a code's second family exceeds MIN_SECOND_UNIT_FAMILY_SHARE of its
-    rows. Skips when no measured event carries a unit.
+    through ``ehr2trace.reference``. A spelling the unit table declares is not a unit
+    (`N/A`, a logged copy number) has no family: those rows lack a unit rather than mix
+    one in. Reports every code whose units fall in more than one family; fails when a
+    code's second family exceeds MIN_SECOND_UNIT_FAMILY_SHARE of its rows, unless the
+    dataset declares the mix (``validation.unit_mix_expected``) and the share stays
+    within the declared bound. Skips when no measured event carries a unit.
     """
     if l.events_path is None:
         return _skip("canonical layer not built")
@@ -3758,8 +3806,14 @@ def _unit_homogeneous_per_code(l: Layers) -> CheckResult:
     if not rows:
         return _skip("no measured event carries a unit")
     per_code: dict[tuple[str, str], dict[str, int]] = {}
+    not_units = tables.units.not_units
     for system, code, spelling, n in rows:
-        per_code.setdefault((str(system), str(code)), {})[str(spelling)] = int(n)
+        counts = per_code.setdefault((str(system), str(code)), {})
+        if tables.units.key(spelling) in not_units:
+            continue
+        counts[str(spelling)] = int(n)
+    per_code = {key: counts for key, counts in per_code.items() if counts}
+    declared = l.cfg.validation.unit_mix_expected
     mixed: list[dict[str, Any]] = []
     for (system, code), spellings in per_code.items():
         families = unit_families(spellings, tables.units, conversions)
@@ -3768,23 +3822,34 @@ def _unit_homogeneous_per_code(l: Layers) -> CheckResult:
         total = sum(families.values())
         ordered = sorted(families.items(), key=lambda kv: -kv[1])
         second_share = ordered[1][1] / total if total else 0.0
+        expected = declared.get(code)
+        bound = expected.max_share if expected is not None else MIN_SECOND_UNIT_FAMILY_SHARE
         mixed.append({
             "code_system": system, "source_code": code, "rows": total,
             "families": {reportable_spelling(f): n for f, n in ordered[:6]},
             "second_family_share": round(second_share, 4),
-            "fails": second_share > MIN_SECOND_UNIT_FAMILY_SHARE,
+            "declared_max_share": expected.max_share if expected is not None else None,
+            "fails": second_share > bound,
         })
     mixed.sort(key=lambda m: (-m["fails"], -m["second_family_share"], -m["rows"], m["code_system"], m["source_code"]))
     failing = [m for m in mixed if m["fails"]]
+    within = [m for m in mixed if not m["fails"] and m["declared_max_share"] is not None
+              and m["second_family_share"] > MIN_SECOND_UNIT_FAMILY_SHARE]
+    declared_note = (
+        f"; {len(within)} declared mix(es) within their bound: "
+        + "; ".join(f"{m['source_code']} {m['second_family_share']:.1%} <= {m['declared_max_share']:.0%}" for m in within[:5])
+        if within else ""
+    )
     return CheckResult(
         "",
         not failing,
         f"{len(per_code):,} measured codes carry a unit; {len(mixed)} mix unit families and none beyond "
-        f"{MIN_SECOND_UNIT_FAMILY_SHARE:.0%} of its rows"
+        f"{MIN_SECOND_UNIT_FAMILY_SHARE:.0%} of its rows unless declared" + declared_note
         if not failing
         else f"{len(failing)} code(s) mix units no conversion links: "
         + "; ".join(f"{m['source_code']} {list(m['families'])[:2]} ({m['second_family_share']:.1%})" for m in failing[:5]),
         {"codes_with_units": len(per_code), "mixed": mixed[:20], "failing": len(failing),
+         "declared_within_bound": len(within), "declared": sorted(declared),
          "unit_table": bool(tables.units.by_spelling), "conversions": len(conversions)},
     )
 

@@ -308,11 +308,11 @@ def test_an_as_of_view_contains_nothing_that_was_not_yet_visible(published):
     cutoff = datetime(2021, 5, 29, 6, 30)
     view = as_of_view(layout, cutoff)
     assert view.height > 0
-    late = view.filter(pl.col("available_time") > cutoff)
+    late = view.filter(pl.col("time") > cutoff)
     assert late.height == 0
     # a result collected before the cutoff but released after it must be excluded
     frame = pl.read_parquet(sorted((layout.meds_dir / meds_spec.data_subdirectory).rglob("*.parquet")))
-    hidden = frame.filter((pl.col("time") <= cutoff) & (pl.col("available_time") > cutoff))
+    hidden = frame.filter((pl.col("occurrence_time") <= cutoff) & (pl.col("time") > cutoff))
     assert hidden.height > 0, "the fixture must contain at least one such row to be a real test"
     assert not set(hidden["event_id"].to_list()) & set(view["event_id"].to_list())
 
@@ -334,7 +334,10 @@ def test_dataset_metadata_records_what_produced_it(published):
     metadata = json.loads((layout.meds_dir / meds_spec.dataset_metadata_filepath).read_text())
     assert metadata["etl_name"] == "ehr2trace"
     assert metadata["meds_version"]
-    assert "available_time" in metadata["notes"]
+    assert metadata["time_clock"] == "available"
+    assert metadata["time_zone"] == "UTC"
+    assert "occurrence_time" in metadata["notes"] and "UTC" in metadata["notes"]
+    assert "available_time" in metadata["deprecated_columns"]
 
 
 def test_all_checks_pass_on_the_published_output(published):
