@@ -38,6 +38,7 @@ dependencies = [
 Repository = "https://github.com/Yangxinyee/ehr2trace"
 Paper = "https://arxiv.org/abs/2609.38193"
 Issues = "https://github.com/Yangxinyee/ehr2trace/issues"
+Changelog = "https://github.com/Yangxinyee/ehr2trace/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pyflakes>=3.2"]

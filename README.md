@@ -21,6 +21,11 @@ Agents* ([arXiv:2609.38193](https://arxiv.org/abs/2609.38193)); see [Citation](#
 The repository carries the software, dataset configurations and synthetic fixtures. It
 carries no patient data, no conversion output and no clinical vocabulary.
 
+**What's new in 0.8.0:** MEDS `time` is now when information became available, and the
+new column `occurrence_time` is when the event happened. See the
+[changelog](https://github.com/Yangxinyee/ehr2trace/blob/main/CHANGELOG.md) before
+upgrading from 0.7.
+
 ## How it works
 
 ```text

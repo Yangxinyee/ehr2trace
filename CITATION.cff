@@ -21,7 +21,7 @@ authors:
 repository-code: https://github.com/Yangxinyee/ehr2trace
 license: Apache-2.0
 version: 0.8.0
-date-released: 2026-12-16
+date-released: 2026-12-17
 doi: 10.5281/zenodo.23430726
 abstract: >-
   EHR2Trace converts local hospital EHR extracts (delimited text and spreadsheets)

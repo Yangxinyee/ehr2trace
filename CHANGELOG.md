@@ -3,11 +3,15 @@
 All notable changes to EHR2Trace are recorded here. Versions follow
 [semantic versioning](https://semver.org/).
 
-## 0.8.0
+## 0.8.0 (2026-12-17)
 
 The MEDS time columns change meaning, and MIMIC-IV conversions publish different
 availability times and lineage ids. A layer written by 0.7 is not comparable row for row
 with one written by 0.8; rebuild it.
+
+**Upgrading from 0.7:** rebuild the MEDS layer. Code that filtered on `available_time`
+should filter on `time`; code that read `time` as when the event happened should read
+`occurrence_time`, or set `meds.time_clock: occurrence` to keep the 0.7 layout.
 
 ### Breaking
 
@@ -79,7 +83,7 @@ with one written by 0.8; rebuild it.
   same order, but `source_row_id` values differ, because they are built from file
   hashes.
 
-## 0.7.1
+## 0.7.1 (2026-12-16)
 
 A compatibility release. The data written is unchanged.
 
@@ -113,3 +117,8 @@ A compatibility release. The data written is unchanged.
   version and the run itself.
 - The code version is part of every content-addressed output path and is recorded in
   run reports, so those paths and records change and a cache from 0.7.0 is recomputed.
+
+## 0.7.0 (2026-10-17)
+
+First public release, with the companion paper
+([arXiv:2609.38193](https://arxiv.org/abs/2609.38193)).
